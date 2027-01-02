@@ -1312,6 +1312,9 @@ impl Deck {
         if had_focus && let Some(fresh) = self.terminal(session, token) {
             let handle = fresh.focus_handle(cx);
             window.focus(&handle, cx);
+            fresh.shared.continue_lead(&old.shared);
+            let early = old.view.update(cx, |view, _| view.take_early());
+            fresh.view.update(cx, |view, _| view.continue_early(early));
         }
         cx.notify();
         true
@@ -2233,7 +2236,7 @@ fn drop_into(terminal: &Entity<Terminal>) -> pane_lead::Dropped {
 fn cover_clicks(poster: &Poster, session: Uuid, pane: &PaneTerminal) -> pane_lead::Clicks {
     let (take_poster, take_token) = (poster.clone(), pane.token().to_owned());
     let (poster, token) = (poster.clone(), pane.token().to_owned());
-    let terminal = pane.terminal.downgrade();
+    let (terminal, shared) = (pane.terminal.downgrade(), Rc::clone(&pane.shared));
     let pressed = move |cx: &mut App| {
         let _ = terminal.update(cx, |_, cx| cx.emit(TerminalEvent::Pressed));
     };
@@ -2241,6 +2244,7 @@ fn cover_clicks(poster: &Poster, session: Uuid, pane: &PaneTerminal) -> pane_lea
     pane_lead::Clicks {
         take: Rc::new(move |_, cx| {
             pressed(cx);
+            shared.ask_lead();
             let token = take_token.clone();
             post(&take_poster, move |state: &mut AppState| {
                 take_lead(state, session, &token);

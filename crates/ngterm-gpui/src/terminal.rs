@@ -499,6 +499,8 @@ pub struct Shared {
     paste_sink: RefCell<Option<PasteSink>>,
     /// Another machine leads the pane's live session, so its daemon drops what this terminal sends.
     lead_covered: Cell<bool>,
+    /// The user asked for the lead of the covered pane: the keys wait for it ([`Self::awaits_keys`]).
+    lead_asked: Cell<bool>,
     /// Where the pane lies in its session's split, while `goto_split` can leave it.
     split_place: Cell<Option<SplitPlace>>,
     /// The terminal attached to a live pane under its own nonce, while another window's terminal runs the attachment
@@ -838,7 +840,27 @@ impl Shared {
 
     /// Marks the pane covered while another machine leads its live session, or not.
     pub fn set_lead_covered(&self, covered: bool) {
-        self.lead_covered.set(covered);
+        if self.lead_covered.replace(covered) != covered && !covered {
+            self.lead_asked.set(false);
+            // the keys that waited for the lead
+            self.poke();
+        }
+    }
+
+    /// The user asked for the lead of this covered pane.
+    pub(crate) fn ask_lead(&self) {
+        self.lead_asked.set(self.lead_covered());
+    }
+
+    /// This terminal replaces `old` in its pane, where the user may have asked for the lead.
+    pub(crate) fn continue_lead(&self, old: &Self) {
+        self.lead_covered.set(old.lead_covered());
+        self.lead_asked.set(old.lead_asked.get());
+    }
+
+    /// Whether keys wait for the terminal: its program did not start yet, or it takes the lead the user asked for.
+    fn awaits_keys(&self) -> bool {
+        matches!(self.status.get(), Status::Pending | Status::Waiting | Status::Spawning) || self.lead_asked.get()
     }
 
     /// Whether another machine leads the pane's live session.
@@ -891,6 +913,7 @@ impl Shared {
         // the hold can replace itself while it runs
         let hold = self.key_hold.borrow().clone().filter(|hold| takes(hold.keys));
         if let Some(hold) = &hold {
+            self.ask_lead();
             (hold.run)();
         }
         hold.is_some()
@@ -1184,6 +1207,7 @@ impl Terminal {
             paste_tickets: RefCell::new(paste::Tickets::default()),
             paste_sink: RefCell::new(None),
             lead_covered: Cell::new(false),
+            lead_asked: Cell::new(false),
             split_place: Cell::new(None),
             lead_mirror: Cell::new(false),
             font_override: Cell::new(None),

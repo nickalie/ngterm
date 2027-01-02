@@ -25,11 +25,15 @@
 //!   composition is typed when another view of the window gets the focus, and stays when the window is left. On each
 //!   system a composition and the accent of a dead key are typed when a program's prompt takes the keyboard
 //!   ([`end_composition`]). A terminal that holds its keys drops them instead, as no key was pressed.
+//! - A terminal that is not ready (its program did not start, or it takes the lead that the user asked for) keeps the
+//!   input in order ([`Early`]) and takes it once it is ready. The input goes with the keyboard: the view that loses
+//!   the keyboard drops it, as no other program may get it.
 //! - Focus reports (mode 1004): the view holds the keyboard and its window is active; sent on each change.
 
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, CursorHideMode, EntityInputHandler, FocusHandle, KeyUpEvent, Keystroke,
@@ -40,7 +44,7 @@ use ngterm_core::keymap::TypingSurface;
 use ngterm_term::{ClipboardLocation, KeyPosition, Pane, SelectionText, Typing};
 
 use super::input::{DeadKeys, KeyStroke};
-use super::{EFFECTS, Shared, Terminal, TerminalSurface, TerminalView, run_effect, through_newest_urgent};
+use super::{EFFECTS, Shared, Terminal, TerminalSurface, TerminalView, ViewRole, run_effect, through_newest_urgent};
 
 /// A terminal owner view the interceptor can hand keys to.
 struct Owner {
@@ -173,6 +177,47 @@ pub fn typing_surface(window: &Window, _cx: &App) -> Option<TypingSurface> {
     })
 }
 
+/// The most input that waits for a terminal, and for how long: more is no typing, and after that time the user looks at
+/// something else.
+pub(super) const EARLY_INPUTS: usize = 1024;
+pub(super) const EARLY_WAIT: Duration = Duration::from_secs(10);
+
+/// Input that waits for its terminal.
+pub(crate) enum EarlyInput {
+    Key(KeyStroke),
+    Release(KeyStroke),
+    Text(String),
+}
+
+/// What the user typed in a terminal that is not ready.
+#[derive(Default)]
+pub(crate) enum Early {
+    #[default]
+    Empty,
+    /// In order, with the time of the first.
+    Waits(Instant, Vec<EarlyInput>),
+    /// Over a limit: nothing more waits until the terminal is ready, so the program never gets a part of the text.
+    Dropped,
+}
+
+impl Early {
+    fn push(&mut self, input: EarlyInput, now: Instant) {
+        match self {
+            Self::Empty => *self = Self::Waits(now, vec![input]),
+            Self::Waits(_, inputs) if inputs.len() < EARLY_INPUTS => inputs.push(input),
+            Self::Waits(..) => *self = Self::Dropped,
+            Self::Dropped => {}
+        }
+    }
+
+    fn into_inputs(self, now: Instant) -> Vec<EarlyInput> {
+        match self {
+            Self::Waits(since, inputs) if now.duration_since(since) < EARLY_WAIT => inputs,
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// The owner view's keyboard state.
 #[derive(Default)]
 pub(super) struct KeyState {
@@ -180,6 +225,8 @@ pub(super) struct KeyState {
     pub(super) keyboard: Keyboard,
     /// The keys a half-typed sequence held back, in order.
     queued: Vec<KeyStroke>,
+    /// The input that waits until the terminal is ready.
+    early: Early,
     /// The focus last reported to the program; `None` before the first report.
     reported: Option<bool>,
     /// Whether the view held its active window's keyboard when last seen: a change drops a pending dead key and
@@ -352,7 +399,7 @@ impl TerminalView {
             return true;
         }
         #[cfg(target_os = "macos")]
-        let Some(stroke) = self.compose(stroke) else {
+        let Some(stroke) = self.compose(stroke, cx) else {
             cx.notify();
             return true;
         };
@@ -375,12 +422,18 @@ impl TerminalView {
 
     /// Takes a key press that no composition keeps.
     fn take_key(&mut self, stroke: &KeyStroke, cx: &mut Context<Self>) -> KeyTaker {
+        // before the hold, whose key asks for the lead and is no input
+        let waits = self.awaits_ready();
         // a paste on a covered pane is refused there and keeps the lead, as upstream's Edit ▸ Paste
         if self.shared.lead_covered() && self.pastes(stroke) {
             self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
             return KeyTaker::Terminal;
         }
-        if self.shared.takes_every_key() {
+        let held = self.shared.takes_every_key();
+        if waits {
+            self.keys.early.push(EarlyInput::Key(stroke.clone()), now(cx));
+        }
+        if held || waits {
             return KeyTaker::Terminal;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
@@ -480,7 +533,53 @@ impl TerminalView {
         // the quick terminal's window has no key-up listener of its own for the key monitor
         let _ = crate::keymap_dispatch::key_up(event, window, cx);
         let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
-        self.release(&stroke);
+        if matches!(self.keys.early, Early::Waits(..)) {
+            self.keys.early.push(EarlyInput::Release(stroke), now(cx));
+        } else {
+            self.release(&stroke);
+        }
+    }
+
+    /// Whether input waits: the terminal is not ready, or it did not take the input that came before.
+    fn awaits_ready(&self) -> bool {
+        self.role == ViewRole::Owner && (self.shared.awaits_keys() || !matches!(self.keys.early, Early::Empty))
+    }
+
+    /// Takes the input that waited, in order, once the terminal is ready and if it still has the keyboard.
+    fn take_early_input(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.shared.awaits_keys() || matches!(self.keys.early, Early::Empty) {
+            return;
+        }
+        let early = self.take_early();
+        if !self.focus.is_focused(window) {
+            return;
+        }
+        let shared = Rc::clone(&self.shared);
+        for input in early.into_inputs(now(cx)) {
+            match input {
+                EarlyInput::Key(stroke) => {
+                    if self.take_key(&stroke, cx) == KeyTaker::Question {
+                        self.keys.handed_back = Some(stroke.identity);
+                    }
+                }
+                EarlyInput::Release(stroke) => self.release(&stroke),
+                EarlyInput::Text(text) => self.send_text(&text, cx),
+            }
+            // a paste goes in before the input that came after it
+            for effect in shared.take_effects() {
+                self.terminal.update(cx, |_, cx| run_effect(&shared, effect, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn take_early(&mut self) -> Early {
+        std::mem::take(&mut self.keys.early)
+    }
+
+    /// The input that waited in the view this one replaces.
+    pub(crate) fn continue_early(&mut self, early: Early) {
+        self.keys.early = early;
     }
 
     /// A key release. The program gets it only for a key that it holds, whatever the app's keymap, the binds, a held
@@ -542,7 +641,11 @@ impl TerminalView {
             return;
         }
         let focus = self.focus.clone();
+        let terminal = self.terminal.clone();
         self.keys.subscriptions = vec![
+            cx.observe_in(&terminal, window, |view, _, window, cx| {
+                view.take_early_input(window, cx);
+            }),
             cx.on_focus_in(&focus, window, Self::sync_focus),
             cx.on_focus_out(&focus, window, |view, _, window, cx| view.sync_focus(window, cx)),
             cx.observe_window_activation(window, |view, window, cx| {
@@ -563,6 +666,7 @@ impl TerminalView {
         if self.keys.held.replace(focused) != Some(focused) {
             if !focused {
                 self.drop_dead_key();
+                self.take_early();
                 self.release_keys();
             }
             if focused {
@@ -622,7 +726,7 @@ impl TerminalView {
     /// A press through the terminal's dead-key composition (`input::DeadKeys`): the key to go on with, or `None` when
     /// the key only composes.
     #[cfg(target_os = "macos")]
-    fn compose<'a>(&mut self, stroke: &'a KeyStroke) -> Option<std::borrow::Cow<'a, KeyStroke>> {
+    fn compose<'a>(&mut self, stroke: &'a KeyStroke, cx: &App) -> Option<std::borrow::Cow<'a, KeyStroke>> {
         use super::input::Compose;
         match self.keys.dead_keys.compose(stroke) {
             Compose::Pass => Some(std::borrow::Cow::Borrowed(stroke)),
@@ -635,7 +739,7 @@ impl TerminalView {
                 None
             }
             Compose::Pending { accent, committed } => {
-                self.send_text(&committed);
+                self.send_text(&committed, cx);
                 self.shared.set_preedit(Some(accent));
                 None
             }
@@ -665,21 +769,29 @@ impl TerminalView {
             self.keys.dead_keys.clear();
             self.shared.set_preedit(None);
         } else {
-            self.commit(&text);
+            self.commit(&text, cx);
         }
         cx.notify();
         true
     }
 
     /// Text an input method committed: typed, the composition ended.
-    fn commit(&mut self, text: &str) {
+    fn commit(&mut self, text: &str, cx: &App) {
         self.keys.dead_keys.clear();
         self.shared.set_preedit(None);
-        self.send_text(text);
+        self.send_text(text, cx);
     }
 
-    fn send_text(&self, text: &str) {
-        if text.is_empty() || self.shared.takes_input() || self.shared.is_readonly() {
+    fn send_text(&mut self, text: &str, cx: &App) {
+        if text.is_empty() {
+            return;
+        }
+        let waits = self.awaits_ready();
+        let held = self.shared.takes_input();
+        if waits {
+            self.keys.early.push(EarlyInput::Text(text.to_owned()), now(cx));
+        }
+        if waits || held || self.shared.is_readonly() {
             return;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
@@ -735,6 +847,11 @@ impl TerminalView {
         #[cfg(not(target_os = "linux"))]
         Some(cell)
     }
+}
+
+/// The time of GPUI's clock, which a test moves.
+fn now(cx: &App) -> Instant {
+    cx.background_executor().now()
 }
 
 /// The length of `text` in UTF-16 units.
@@ -808,7 +925,7 @@ impl EntityInputHandler for TerminalView {
                 ));
             });
         }
-        self.commit(text);
+        self.commit(text, cx);
         cx.notify();
     }
 

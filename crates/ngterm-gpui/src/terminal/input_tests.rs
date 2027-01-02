@@ -708,8 +708,15 @@ fn fixture_host<'a>(
         live: false,
         font_size: None,
     };
-    let end = super::QuitAtEnd(cx.clone());
     let terminal = cx.new(|cx| Terminal::new(spec, config, spawn, cx));
+    let mut fixture = mounted(cx, terminal, dir);
+    fixture.wait_painted("ready");
+    fixture
+}
+
+/// `terminal` in a 640x480 test window, its events collected.
+fn mounted(cx: &mut TestAppContext, terminal: Entity<Terminal>, dir: tempfile::TempDir) -> Fixture<'_> {
+    let end = super::QuitAtEnd(cx.clone());
     let events: Events = Rc::default();
     let seen = Rc::clone(&events);
     cx.update(|cx| {
@@ -721,16 +728,51 @@ fn fixture_host<'a>(
     let (view, cx) = cx.add_window_view(|_, cx| TerminalView::new(&terminal, ViewRole::Owner, cx));
     cx.simulate_scale_factor_change(1.0);
     cx.simulate_resize(size(px(640.), px(480.)));
-    let mut fixture = Fixture {
+    Fixture {
         terminal,
         view,
         events,
         cx,
         dir,
         _end: end,
-    };
-    fixture.wait_painted("ready");
-    fixture
+    }
+}
+
+/// Keeps what it reads in the file `read`.
+const RECORD: &str = "stty -echo -icanon; printf 'ready\\r\\n'; exec cat > read";
+
+/// A terminal with the keyboard whose launch did not come yet, and that launch, which runs `script`.
+fn not_ready<'a>(cx: &'a mut TestAppContext, script: &str) -> (Fixture<'a>, super::Spawn) {
+    let dir = tempfile::tempdir().unwrap();
+    cx.executor().allow_parking();
+    let command = command(script, dir.path());
+    let spawn: super::Spawn = Box::new(move |config: PaneConfig| Pane::spawn(&command, &config));
+    let terminal = cx.new(|cx| Terminal::gated(TerminalSpec::default(), config(""), Box::new(|| {}), cx));
+    let mut f = mounted(cx, terminal, dir);
+    f.activate();
+    f.focus();
+    super::run_frame(f.cx);
+    (f, spawn)
+}
+
+impl Fixture<'_> {
+    fn launch(&mut self, spawn: super::Spawn) {
+        let shared = self
+            .terminal
+            .read_with(self.cx, |terminal, _| Rc::clone(terminal.shared()));
+        assert!(shared.is_waiting(), "the terminal waits for its launch");
+        shared.launch_with(spawn, false);
+    }
+
+    /// What the program of [`RECORD`] read, once it has the last key `end`. Not what the terminal shows: the kernel
+    /// echoes what comes before the script turns the echo off.
+    fn got(&mut self, end: &str) -> String {
+        self.type_keys(end);
+        let file = self.dir.path().join("read");
+        let read = || std::fs::read_to_string(&file).unwrap_or_default();
+        self.settle(|_| read().ends_with(end));
+        read()
+    }
 }
 
 /// `cat -v` behind a tty that echoes nothing itself: what reaches the program is printed visibly.
@@ -4638,4 +4680,119 @@ fn a_screen_reader_reads_the_focused_terminals_text_caret_and_selection(cx: &mut
     f.wait_painted("done");
     let (text, _, _) = read_aloud(&mut f).unwrap();
     assert!(text.contains("done"), "new output reaches the reader: {text:?}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// input for a terminal that is not ready
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn what_the_user_types_before_the_program_starts_reaches_it_in_order(cx: &mut TestAppContext) {
+    let (mut f, launch) = not_ready(cx, RECORD);
+    f.cx.write_to_clipboard(ClipboardItem::new_string("PASTE".into()));
+    f.type_keys("l s ctrl-a");
+    f.view.update_in(f.cx, |view, window, cx| {
+        view.replace_text_in_range(None, "+ime+", window, cx);
+    });
+    f.type_keys("b ctrl-shift-v c");
+    f.launch(launch);
+    assert_eq!(f.got("z"), "ls\u{1}+ime+bPASTEcz");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_that_waited_for_the_program_goes_up_for_it_one_time(cx: &mut TestAppContext) {
+    let (mut f, launch) = not_ready(cx, "stty -echo -icanon; printf '\\033[>11uready\\r\\n'; exec cat -v");
+    f.type_keys("b");
+    let held = keystroke("a");
+    f.cx.update(|window, cx| window.dispatch_keystroke(held.clone(), cx));
+    f.launch(launch);
+    f.wait_painted("ready");
+    f.cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: held });
+    f.wait_painted("97;1:3u");
+    // a key that did not go up goes up as the keyboard leaves
+    f.cx.update(Window::blur);
+    f.cx.run_until_parked();
+    f.focus();
+    f.type_keys("c");
+    f.wait_painted("99;1:3u");
+    let painted = f.painted();
+    let after: Vec<_> = painted.split("97;1:3u").skip(1).collect();
+    assert!(
+        after.len() == 1 && !after[0].contains("98;"),
+        "a goes up one time, and b did before: {painted}"
+    );
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_terminal_that_loses_the_keyboard_before_its_program_starts_drops_the_input(cx: &mut TestAppContext) {
+    for window_left in [false, true] {
+        let mut cx = cx.clone();
+        let (mut f, launch) = not_ready(&mut cx, RECORD);
+        f.type_keys("l s");
+        if window_left {
+            f.cx.deactivate_window();
+            f.activate();
+        } else {
+            f.cx.update(Window::blur);
+            f.cx.run_until_parked();
+            f.focus();
+        }
+        f.launch(launch);
+        assert_eq!(f.got("z"), "z", "the window left: {window_left}");
+    }
+}
+
+/// The program can start between the event that moves the focus and the frame that tells the terminal.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_program_that_starts_as_the_focus_moves_gets_no_input(cx: &mut TestAppContext) {
+    let (mut f, launch) = not_ready(cx, RECORD);
+    f.type_keys("l s");
+    f.cx.hold_frames(true);
+    f.cx.update(Window::blur);
+    f.launch(launch);
+    f.cx.run_until_parked();
+    f.cx.hold_frames(false);
+    f.focus();
+    assert_eq!(f.got("z"), "z");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn input_past_the_limits_is_dropped_whole(cx: &mut TestAppContext) {
+    for too_many in [true, false] {
+        let mut cx = cx.clone();
+        let (mut f, launch) = not_ready(&mut cx, RECORD);
+        f.type_keys("l s");
+        if too_many {
+            for _ in 0..super::keyboard::EARLY_INPUTS {
+                f.view.update_in(f.cx, |view, window, cx| {
+                    view.replace_text_in_range(None, "x", window, cx);
+                });
+            }
+        } else {
+            f.cx.executor().advance_clock(super::keyboard::EARLY_WAIT);
+        }
+        f.type_keys("w");
+        f.launch(launch);
+        f.wait_painted("ready");
+        assert_eq!(f.got("z"), "z", "too many: {too_many}");
+    }
+}
+
+#[gpui_kit::test]
+fn input_for_a_program_that_cannot_start_goes_nowhere(cx: &mut TestAppContext) {
+    let (mut f, _) = not_ready(cx, "");
+    f.type_keys("l s");
+    f.launch(Box::new(|_| Err(ngterm_term::PaneError::Closed)));
+    f.settle(|f| {
+        f.events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, TerminalEvent::SpawnFailed(_)))
+    });
+    f.type_keys("z");
+    assert_eq!(f.painted(), "");
 }
