@@ -3358,6 +3358,12 @@ impl Window {
         self.rendered_frame.scene.quads.clone()
     }
 
+    /// Returns whether a timed transformation moves a sprite of the most recently rendered frame.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scene_animates(&self) -> bool {
+        self.scene_animation_interval.get().is_some()
+    }
+
     /// Returns the underlines in the most recently rendered frame's scene.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_underlines(&self) -> Vec<Underline> {
