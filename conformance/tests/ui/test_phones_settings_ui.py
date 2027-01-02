@@ -112,8 +112,7 @@ def test_another_ssh_server_is_checked_and_its_fields_reset(launch, ui_for, tmp_
     ui.find("settings-phones-add", enabled=False)
 
     _click_port(ui)
-    # not type_text: GPUI on Windows drops its text until the next frame gives the field the keyboard
-    ui.press(*"2222")
+    ui.type_text("2222")
     wait_until(lambda: _settings(ctl)["pairingSshd"]["port"] == "2222")
     ui.click("settings-phones-sshd-config-reset")
     ui.absent("settings-phones-sshd-config-reset")
