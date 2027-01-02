@@ -1800,6 +1800,44 @@ fn focus_follows_the_mouse_into_a_pane_as_a_click_would(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn focus_follows_the_mouse_only_after_the_popup_that_has_the_keyboard_closes(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.dispatch(Command::Session(SessionCmd::Split), session, |_| {});
+    h.until("both panes to start", |h| {
+        h.realized(session, StatusPane::Left) && h.realized(session, StatusPane::Right)
+    });
+    let (left, right) = (h.token(session, StatusPane::Left), h.token(session, StatusPane::Right));
+    let terminal = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(session, &left).unwrap().terminal.clone());
+    terminal.update(h.cx, |terminal, cx| {
+        terminal.set_config(config_with("focus-follows-mouse = true\n"), cx);
+    });
+    h.turn();
+    assert!(h.focused(session, &right));
+
+    let menu = focus_elsewhere(&mut h);
+    hold(&mut h, true, None);
+    let over_the_left = |h: &mut Harness<'_>, x: f32| {
+        h.cx.simulate_mouse_move(gpui_kit::point(px(x), px(20.)), None, gpui_kit::Modifiers::default());
+        h.cx.run_until_parked();
+    };
+    over_the_left(&mut h, 20.);
+    assert!(
+        h.cx.update(|window, _| menu.is_focused(window)),
+        "the popup keeps the keyboard"
+    );
+    click_focus(&mut h, session, &right);
+    hold(&mut h, false, None);
+    h.turn();
+    assert!(h.focused(session, &right), "the popup gave the keyboard back");
+    over_the_left(&mut h, 24.);
+    assert!(h.focused(session, &left), "the next move takes it");
+}
+
+#[gpui_kit::test]
 fn a_goto_split_key_moves_the_keyboard_to_the_other_pane(cx: &mut TestAppContext) {
     let (library, window, ids) = three_sessions();
     let mut h = harness(cx, core_of(library), window);

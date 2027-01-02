@@ -692,8 +692,8 @@ impl TerminalView {
         }
     }
 
-    /// The view's focus changed: the pointer may ask for focus again.
-    pub(super) fn focus_changed(&mut self) {
+    /// The view's focus changed, or an open popup kept the focus from it: the pointer may ask for focus again.
+    pub(crate) fn focus_changed(&mut self) {
         self.pointer.focus_asked = false;
     }
 
