@@ -1038,14 +1038,15 @@ fn open_prompt(h: &mut Harness<'_>) -> Rc<std::cell::RefCell<Vec<usize>>> {
     let spec = crate::terminal::prompt_alert(ngterm_core::clipboard_policy::ClipboardAccess::Read);
     let mut visual = h.visual();
     visual.update(|window, cx| {
-        crate::modal::open_alert(
+        crate::modal::open_program_alert(
             window,
             spec,
+            None,
             move |answer, _, _| sink.borrow_mut().push(answer.button),
             cx,
         );
     });
-    visual.run_until_parked();
+    crate::terminal::run_frame(&mut visual);
     answers
 }
 

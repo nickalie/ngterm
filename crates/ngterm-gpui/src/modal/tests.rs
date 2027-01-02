@@ -201,11 +201,64 @@ fn a_click_before_a_programs_prompt_is_on_the_screen_answers_nothing(cx: &mut Te
     let allow = cx.debug_bounds("alert-button-1").unwrap().center();
     cx.simulate_click(allow, gpui_kit::Modifiers::default());
     assert!(answers.borrow().is_empty());
+    clock::system::NOW.set(Some(7));
     for _ in 0..2 {
         crate::terminal::run_frame(cx);
     }
-    cx.simulate_click(allow, gpui_kit::Modifiers::default());
+    for (pressed, answered) in [(7, 0), (8, 1)] {
+        clock::system::INPUT.set(pressed);
+        cx.simulate_click(allow, gpui_kit::Modifiers::default());
+        assert_eq!(answers.borrow().len(), answered);
+    }
+}
+
+/// An editable field under the window's alert.
+struct FieldUnderAlert(Entity<InputState>);
+
+impl Render for FieldUnderAlert {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let alert = alert_layer(window.window_handle(), cx);
+        div().size_full().child(Input::new(&self.0)).children(alert)
+    }
+}
+
+#[gpui_kit::test]
+fn a_late_key_goes_to_the_field_that_had_the_keyboard(cx: &mut TestAppContext) {
+    use clock::system::{INPUT, NOW};
+    let cx = host(cx);
+    cx.update(|_, cx| crate::keymap_dispatch::init(cx));
+    let field = cx.update(|window, cx| {
+        let field = cx.new(|cx| InputState::new(window, cx));
+        let shown = field.clone();
+        window.replace_root(cx, |_, _| FieldUnderAlert(shown));
+        field.update(cx, |field, cx| field.focus(window, cx));
+        field
+    });
+    let answers = Answers::default();
+    NOW.set(Some(7));
+    let prompt = open_programs(cx, &answers);
+    crate::terminal::run_frame(cx);
+    assert!(focused(cx, &prompt));
+    INPUT.set(7);
+    cx.simulate_keystrokes("a b backspace c enter");
+    assert_eq!(field.read_with(cx, |field, _| field.value().to_string()), "ac");
+    crate::terminal::run_frame(cx);
+    assert!(focused(cx, &prompt) && answers.borrow().is_empty());
+    INPUT.set(8);
+    cx.simulate_keystrokes("enter");
     assert_eq!(answers.borrow().len(), 1);
+}
+
+/// With no time of an input, the loop must read the input once more before the prompt takes the keyboard.
+#[gpui_kit::test]
+fn a_prompt_with_no_time_takes_the_keyboard_one_task_after_it_is_on_the_screen(cx: &mut TestAppContext) {
+    let cx = host(cx);
+    let prompt = open_programs(cx, &Answers::default());
+    cx.update(Window::simulate_next_frame);
+    assert!(cx.executor().tick());
+    assert!(!focused(cx, &prompt));
+    cx.run_until_parked();
+    assert!(focused(cx, &prompt));
 }
 
 #[gpui_kit::test]

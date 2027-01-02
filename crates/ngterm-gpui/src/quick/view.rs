@@ -140,8 +140,7 @@ impl QuickView {
 
     /// Gives the keyboard to the terminal, or keeps it on the window's alert (a program's clipboard prompt).
     pub fn focus_terminal(&self, window: &mut Window, cx: &mut gpui_kit::App) {
-        if crate::modal::alert_open(window.window_handle(), cx) {
-            crate::modal::refocus_alert(window, cx);
+        if crate::modal::refocus_alert(window, cx) {
             return;
         }
         let handle = self.terminal.read(cx).focus_handle(cx);

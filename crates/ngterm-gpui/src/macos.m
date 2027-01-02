@@ -306,6 +306,14 @@ int ngterm_key(unsigned *mods, unsigned *plain, unsigned *command, char *text,
 
 double ngterm_uptime(void) { return NSProcessInfo.processInfo.systemUptime; }
 double ngterm_event_time(void) { return NSApp.currentEvent.timestamp; }
+double ngterm_waiting_key_time(void) {
+  NSEvent *event =
+      [NSApp nextEventMatchingMask:NSEventMaskKeyDown | NSEventMaskKeyUp
+                         untilDate:nil
+                            inMode:NSDefaultRunLoopMode
+                           dequeue:NO];
+  return event ? event.timestamp : INFINITY;
+}
 
 @interface NGNotifications : NSObject <UNUserNotificationCenterDelegate>
 @property(nonatomic) void (*clicked)(const char *);

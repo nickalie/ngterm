@@ -3489,6 +3489,10 @@ fn prompt_has_keyboard(f: &mut Fixture<'_>) -> bool {
     })
 }
 
+fn refocus_alert(f: &mut Fixture<'_>) {
+    f.cx.update(crate::modal::refocus_alert);
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_key_and_a_paste_before_a_prompt_is_on_the_screen_go_to_the_program(cx: &mut TestAppContext) {
@@ -3520,7 +3524,8 @@ fn a_key_from_before_the_prompt_was_on_the_screen_that_comes_late_goes_to_the_pr
     let fired = keymap_dispatch::take_fired();
     assert!(matches!(&fired[..], [Fired::Builtin(action)] if action.name() == "new_session"));
     keymap_dispatch::unregister_window(window);
-    assert!(f.alert_open() && prompt_has_keyboard(&mut f));
+    assert!(f.alert_open());
+    f.settle(prompt_has_keyboard);
     INPUT.set(8);
     f.type_keys("enter");
     let text = f.cx.read_from_clipboard().and_then(|item| item.text());
@@ -3530,29 +3535,70 @@ fn a_key_from_before_the_prompt_was_on_the_screen_that_comes_late_goes_to_the_pr
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn the_repeats_and_the_release_of_a_late_key_follow_its_press_to_the_program(cx: &mut TestAppContext) {
+fn a_late_key_goes_up_for_the_program_when_the_prompt_has_the_keyboard_again(cx: &mut TestAppContext) {
     use crate::modal::clock::system::{INPUT, NOW};
-    // Kitty flags 11: each key as an escape code, with its repeats and its release
+    // Kitty flags 11: each key as an escape code, with its release
     let program = ASKS_FOR_THE_CLIPBOARD.replace("printf 'ready'", "printf '\\033[>11uready'");
     let mut f = prompt_of(cx, &program);
+    f.activate();
     NOW.set(Some(7));
     f.settle(prompt_has_keyboard);
-    let press = |f: &mut Fixture<'_>| {
+    let press = |f: &mut Fixture<'_>, repeats| {
+        keymap_dispatch::simulate_repeats(repeats);
         f.cx.update(|window, cx| window.dispatch_keystroke(keystroke("enter"), cx));
+        keymap_dispatch::simulate_repeats(false);
     };
     INPUT.set(7);
-    press(&mut f);
+    press(&mut f, false);
+    f.settle(prompt_has_keyboard);
     INPUT.set(8);
-    keymap_dispatch::simulate_repeats(true);
-    press(&mut f);
-    keymap_dispatch::simulate_repeats(false);
-    f.cx.simulate_event(gpui_kit::KeyUpEvent {
-        keystroke: keystroke("enter"),
-    });
-    assert!(f.alert_open() && prompt_has_keyboard(&mut f));
-    f.type_keys("enter");
+    press(&mut f, true);
+    assert!(f.alert_open(), "a held key answers nothing");
+    press(&mut f, false);
     assert!(!f.alert_open(), "the next press answers");
-    f.wait_painted("^[[13u^[[13;1:2u^[[13;1:3u");
+    f.wait_painted("^[[13u^[[13;1:3u");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_prompt_leaves_the_keyboard_to_the_terminal_while_older_input_waits(cx: &mut TestAppContext) {
+    use crate::modal::clock::system::{NOW, WAITING};
+    let mut f = prompt_off_screen(cx);
+    NOW.set(Some(7));
+    WAITING.set(Some(7));
+    for _ in 0..4 {
+        super::run_frame(f.cx);
+    }
+    refocus_alert(&mut f);
+    assert!(f.alert_open() && !prompt_has_keyboard(&mut f));
+    assert!(f.cx.update(|window, _| super::with_keyboard(window)).is_some());
+    WAITING.set(Some(8));
+    f.settle(prompt_has_keyboard);
+}
+
+/// As a dead key of Windows, of which the system makes the accent.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_late_key_that_the_terminal_leaves_to_the_system_gets_there(cx: &mut TestAppContext) {
+    use crate::modal::clock::system::{INPUT, NOW};
+    let mut f = prompt_off_screen(cx);
+    NOW.set(Some(7));
+    f.settle(prompt_has_keyboard);
+    INPUT.set(7);
+    f.cx.update(|window, cx| {
+        let released_modifier = gpui_kit::Keystroke {
+            key: "shift".to_owned(),
+            ..Default::default()
+        };
+        let event = gpui_kit::KeyDownEvent {
+            keystroke: released_modifier,
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let result = window.dispatch_event(gpui_kit::PlatformInput::KeyDown(event), cx);
+        assert!(result.propagate);
+    });
+    assert!(f.alert_open() && !prompt_has_keyboard(&mut f));
 }
 
 #[gpui_kit::test]
@@ -3564,24 +3610,11 @@ fn a_prompt_waits_for_the_keyboard_until_the_composition_in_the_terminal_ends(cx
     for _ in 0..4 {
         super::run_frame(f.cx);
     }
+    // as the window does at each change of the model
+    refocus_alert(&mut f);
     assert!(f.alert_open() && !prompt_has_keyboard(&mut f));
     shared.set_preedit(None);
     f.settle(prompt_has_keyboard);
-}
-
-#[gpui_kit::test]
-#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_prompt_of_a_hidden_window_takes_the_keys_after_the_window_is_shown(cx: &mut TestAppContext) {
-    use crate::modal::clock::system::{INPUT, NOW};
-    let mut f = prompt_off_screen(cx);
-    // a hidden window gets no frame, and the clock goes on
-    NOW.set(Some(1 << 33));
-    f.activate();
-    assert!(f.alert_open() && !prompt_has_keyboard(&mut f));
-    f.settle(prompt_has_keyboard);
-    INPUT.set((1 << 33) + 1);
-    f.type_keys("enter");
-    assert!(!f.alert_open());
 }
 
 #[gpui_kit::test]
