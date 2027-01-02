@@ -3366,10 +3366,16 @@ fn a_program_that_wants_the_clipboard_asks_after_the_keys_that_follow_a_copy_by_
     );
     let kitty_read = "stty -echo -icanon; printf 'ready\\r\\nhello\\r\\n'; read _; \
                       printf 'written\\033]5522;type=read;dGV4dC9wbGFpbg==\\033\\\\'; read _; exec tr '\\033;' '\\n\\n'";
+    // macOS gives the text that the prompt showed ("seeded"), Linux and Windows read again ("hello")
+    let read = if cfg!(target_os = "macos") {
+        "c2VlZGVk"
+    } else {
+        "aGVsbG8="
+    };
     for (program, clipboard, shown) in [
         (COPIES_ON_ENTER, "program", "answered"),
         (&kitty, "program", "answered"),
-        (kitty_read, "hello", "aGVsbG8="),
+        (kitty_read, "hello", read),
     ] {
         let mut f = fixture(cx, program, config("clipboard-read = ask\nclipboard-write = ask\n"));
         f.wait_painted("hello");
