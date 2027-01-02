@@ -14,7 +14,9 @@
 //!   [`ReplyMetadata`], applied to the terminal as its defaults (a program's own OSC overrides stay theirs), and from
 //!   stable defaults ([`Facts`]) while there is no owner or it left a value out; the cell size stays the last known one
 //!   then, and the PTY's pixels (`TIOCGWINSZ`) are always this cell size's. Kitty images placed on the server's
-//!   terminal take the owner's cell size too, so the cursor moves past them as on the owner's screen.
+//!   terminal take the owner's cell size too, so the cursor moves past them as on the owner's screen. DECRQM for mode 12
+//!   and the blink in DECRQSS follow the `cursor-style-blink` of the owner's user
+//!   ([`AttachClientMessage::CursorBlink`](crate::protocol::AttachClientMessage::CursorBlink)).
 //! - **Clipboard reads** (OSC 52 `?`, Kitty's OSC 5522 reads) need the owner's clipboard, and maybe its user's
 //!   consent, which the synchronous read callback cannot wait for. The output is scanned as `ngterm-term` scans a
 //!   plain pane's ([`vt::Scanner`]): it is fed to the terminal and fanned out to the clients up to the byte that would
@@ -64,8 +66,8 @@
 //! client is told whether it owns the replies before its first snapshot, then on every change, in order with the
 //! output ([`ClientEvent::ReplyOwner`](super::clients::ClientEvent)), each change counted by a generation; only the
 //! owner is sent Kitty barriers, and a change ends those waiting empty, so no Kitty command is answered twice, though
-//! one the leaving owner was still to answer goes unanswered. Only the owner's [`ReplyMetadata`] counts, and a
-//! client's is forgotten when it detaches.
+//! one the leaving owner was still to answer goes unanswered. Only the owner's [`ReplyMetadata`] and
+//! `cursor-style-blink` count, and a client's are forgotten when it detaches.
 //!
 //! # What herdr's pane answered itself
 //!
