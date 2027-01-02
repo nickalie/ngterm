@@ -1,7 +1,10 @@
 """The images that a program drew in a Live pane before a client attached, in the window of that client: after a
 relaunch of the app, and in a viewer that attaches while the first window still shows the session. The same rows, the
 same cursor and the same pixels are there again, in the history and under a full-screen program too. An image that is
-gone stays away. The attach gives the program no input."""
+gone stays away. The attach gives the program no input.
+
+Windows' pseudoconsole drops the Kitty graphics escapes of a program. There the output goes into the session through
+`ngterm-session print`, as that of `ngtermctl clipboard set` does."""
 
 import base64
 import io
@@ -12,6 +15,7 @@ import sys
 
 import pytest
 from agterm_conformance.drivers.pixels import Picture
+from agterm_conformance.live_client import print_output
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.painted_pane import KEYS, PAINT_TIMEOUT
 from agterm_conformance.plugin import Ctl
@@ -20,23 +24,39 @@ from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 from PIL import Image, ImageChops
 
+WINDOWS = sys.platform == "win32"
 PAST, PRESENT, LATER = KEYS
 # an attach over ssh, with room for a loaded host
 SLOW = 30.0
 # the bytes of each part in which `kitten icat` sends an image
 PART = 4096
+# The rows of an image of `_image`.
+IMAGE_ROWS = 4
+# More rows than the photo has on the screen.
+PHOTO_ROWS = 12
 # The prompt of sh, bash, zsh and fish, as a user and as root.
 SHELL_PROMPT = r"[$#%>❯]\s*\Z"
 
 pytestmark = [
     pytest.mark.requires("live-any-shell", reason="an attach of agterm's replays the text of a session, not its images"),
-    pytest.mark.requires("posix-command-line", reason="Windows' pseudoconsole drops a program's Kitty graphics escapes"),
     pytest.mark.skipif(
         sys.platform == "darwin",
         reason="the images are found by their pixels; a macOS runner's screenshot needs a grant",
     ),
 ]
 RELAUNCH = pytest.mark.covers("behavior:restore.live-session-survives-relaunch")
+
+
+@pytest.fixture
+def ui_for(ui_for):
+    def in_front(ctl):
+        ui = ui_for(ctl)
+        if WINDOWS:
+            # the console of a runner covers the window
+            ui.move(ui.window())
+        return ui
+
+    return in_front
 
 
 def _parts(keys, data):
@@ -52,7 +72,7 @@ def _parts(keys, data):
 def _image(color, number, side=20, pixels=None):
     """An image of one color over 20 columns and 4 rows; the cursor goes to the row below it."""
     data = pixels or bytes(color) * side**2
-    return "".join(_parts(f"a=T,q=2,i={number},f=24,s={side},v={side},c=20,r=4", data)) + "\r\n"
+    return "".join(_parts(f"a=T,q=2,i={number},f=24,s={side},v={side},c=20,r={IMAGE_ROWS}", data)) + "\r\n"
 
 
 def _noise(color, side):
@@ -75,12 +95,50 @@ def _photo():
     return photo
 
 
+class _PrintedProgram(RecordingProgram):
+    """A program whose output comes through `ngterm-session print`; it reads its input itself."""
+
+    def __init__(self, ctl):
+        super().__init__(ctl, None)
+        self._ctl, self._sid, self._print = ctl, None, None
+
+    def print_from_now_on(self, sid):
+        ctl = self._ctl
+        # what the pseudoconsole draws at its start must not come after the first print
+        self.write("started")
+        ctl.wait_text(sid, "started")
+        self._sid = sid
+        endpoint, daemon = _daemon(ctl, sid)
+        self._print = lambda data: print_output(ctl.instance, endpoint, daemon, data.encode())
+        self.write("\x1b[H\x1b[2J")
+
+    def write(self, data):
+        (self._print or super().write)(data)
+
+    def write_below(self, image, text):
+        """The pseudoconsole draws `text` again when the pane gets another size, which takes printed text away."""
+        super().write("\x1b[H\x1b[2J" + "\r\n" * IMAGE_ROWS + text)
+        self._ctl.wait_text(self._sid, rf"{text}\s*\Z")
+        self._print(f"\x1b7\x1b[H{image}\x1b8")
+
+
 def _start(launch):
     ctl = launch(settings={"restoreMode": "live"})
-    program = RecordingProgram(ctl, None)
+    program = _PrintedProgram(ctl) if WINDOWS else RecordingProgram(ctl, None)
     sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
     _wait_live(ctl, sid)
+    if WINDOWS:
+        program.print_from_now_on(sid)
     return ctl, program, sid
+
+
+def _daemon(ctl, sid):
+    """Where the session server is, and its name for the left pane of `sid`."""
+    vocabulary = ctl.vocabulary
+    endpoint = assert_ok(ctl.request(vocabulary.command("live.tree")))["remote"]["endpoint"]
+    rows = assert_ok(ctl.request(vocabulary.command("live.list")))[vocabulary.result_key]["entries"]
+    (daemon,) = [row["daemon"] for row in rows if row.get("sessionID") == sid and row["pane"] == "left"]
+    return endpoint, daemon
 
 
 def _wait_lead(ctl, sid, role):
@@ -137,6 +195,20 @@ def _assert_heard_nothing(program, ui):
     assert program.received_before_key() == b"", "the attach gave the program input"
 
 
+def _icat(ctl, sid, file, image):
+    """The line that clears the screen of a shell and shows `image` above its next prompt."""
+    if not WINDOWS:
+        file.write_text(f"\x1b7\x1b[?r\x1b8\r{image}\r\n", encoding="ascii")
+        return f"clear; cat {shlex.quote(os.fspath(file))}\n"
+    # the cursor goes back to where the pseudoconsole has it, below the rows that the shell left for the image
+    file.write_text(f"\x1b7\x1b[H{image}\x1b8", encoding="ascii")
+    script = file.with_suffix(".cmd")
+    script.write_text(
+        f'@"{_daemon(ctl, sid)[0]["executable"]}" print "%NGTERM_LIVE_SESSION%" < "{file}"\n', encoding="utf-8"
+    )
+    return f"Clear-Host; 1..{PHOTO_ROWS} | % {{ '' }}; & '{script}'\n"
+
+
 @RELAUNCH
 def test_a_photo_at_a_prompt_shows_again_after_a_relaunch(launch, ui_for, tmp_path):
     photo, png = _photo(), io.BytesIO()
@@ -145,7 +217,6 @@ def test_a_photo_at_a_prompt_shows_again_after_a_relaunch(launch, ui_for, tmp_pa
     parts = _parts("a=T,q=2,f=100,s=240,v=160", png.getvalue())
     assert len(parts) > 1
     file = tmp_path / "icat"
-    file.write_text("\x1b7\x1b[?r\x1b8\r" + "".join(parts) + "\r\n", encoding="ascii")
 
     def photographed(ui):
         picture = Picture.of_window(ui)
@@ -161,7 +232,7 @@ def test_a_photo_at_a_prompt_shows_again_after_a_relaunch(launch, ui_for, tmp_pa
     sid = assert_ok(ctl.request("session.new"))["id"]
     _wait_live(ctl, sid)
     ctl.wait_text(sid, SHELL_PROMPT)
-    assert_ok(ctl.request("session.type", sid, text=f"clear; cat {shlex.quote(os.fspath(file))}\n"))
+    assert_ok(ctl.request("session.type", sid, text=_icat(ctl, sid, file, "".join(parts))))
     ui = ui_for(ctl)
     box = wait_until(lambda: photographed(ui), PAINT_TIMEOUT)
     assert_ok(ctl.request("session.type", sid, text="echo half-typed"))
@@ -307,15 +378,15 @@ def test_an_attach_in_the_middle_of_an_image_keeps_the_rows_and_the_other_images
 def test_a_window_that_follows_after_a_relaunch_shows_the_images_once_it_takes_the_lead(launch, ui_for):
     """The client that leads has a grid of its own, so the window must wait for its own to have the images."""
     ctl, program, sid = _start(launch)
-    program.write(f"{_image(PAST, 1)}led")
+    if WINDOWS:
+        program.write_below(_image(PAST, 1), "led")
+    else:
+        program.write(f"{_image(PAST, 1)}led")
     before = _wait_images(ui_for(ctl), "led", PAST)
-    vocabulary = ctl.vocabulary
-    endpoint = assert_ok(ctl.request(vocabulary.command("live.tree")))["remote"]["endpoint"]
-    rows = assert_ok(ctl.request(vocabulary.command("live.list")))[vocabulary.result_key]["entries"]
-    (daemon,) = [row["daemon"] for row in rows if row.get("sessionID") == sid and row["pane"] == "left"]
+    endpoint, daemon = _daemon(ctl, sid)
 
     terminal = {"columns": 50, "rows": 15}
-    with vocabulary.leading_client(ctl.instance, endpoint, daemon, terminal=terminal):
+    with ctl.vocabulary.leading_client(ctl.instance, endpoint, daemon, terminal=terminal):
         _wait_lead(ctl, sid, "follower")
         ctl = _relaunch(launch, ctl, sid)
         _wait_lead(ctl, sid, "follower")
