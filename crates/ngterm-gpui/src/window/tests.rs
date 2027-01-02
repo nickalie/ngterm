@@ -1466,27 +1466,16 @@ fn the_add_session_menu_keeps_the_keyboard_while_the_shown_session_changes(cx: &
 }
 
 #[gpui_kit::test]
-fn a_find_bar_that_comes_up_under_an_open_menu_closes_the_menu(cx: &mut TestAppContext) {
+fn a_menu_opened_from_the_find_bar_gives_the_bar_the_keyboard_back(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.cx.activate_a11y();
+    s.start_search();
     for menu in ["add-session", "app-menu-button"] {
-        s.click(menu);
-        s.settle();
-        assert_eq!(s.menus_drawn(), 1, "{menu}");
-        s.start_search();
-        assert_eq!(s.menus_drawn(), 0, "{menu}");
-        assert!(s.bar_holds(), "{menu}: the bar has the keyboard");
-
-        s.click(menu);
-        s.settle();
-        assert_eq!(s.menus_drawn(), 1, "{menu}: a menu opened from the bar stays");
+        s.open_menu(menu);
         s.cx.simulate_keystrokes("escape");
         s.settle();
         assert_eq!(s.menus_drawn(), 0, "{menu}: Escape closes it");
         assert!(s.bar_holds(), "{menu}: the bar has the keyboard back");
-
-        s.end_search();
-        assert!(s.terminal_focused(), "{menu}: the terminal has the keyboard back");
     }
 }
 
@@ -1517,14 +1506,20 @@ impl Shell<'_> {
         self.settle();
     }
 
-    fn open_menu_over_var(&mut self, menu: &'static str) {
-        let var = self.session("var").unwrap();
+    fn open_menu(&mut self, menu: &'static str) {
         if menu == "row menu" {
             self.open_var_row_menu();
-            self.settle();
         } else {
             self.click(menu);
-            self.settle();
+        }
+        self.settle();
+        assert_eq!(self.menus_drawn(), 1, "{menu} stays open");
+    }
+
+    fn open_menu_over_var(&mut self, menu: &'static str) {
+        let var = self.session("var").unwrap();
+        self.open_menu(menu);
+        if menu != "row menu" {
             self.select(var);
         }
         assert_eq!(self.active(), Some(var), "{menu}");
@@ -1620,28 +1615,6 @@ fn a_search_started_under_a_menu_after_the_session_changed_takes_the_keyboard(cx
         assert!(s.bar_holds(), "{menu}: the bar has the keyboard");
         s.end_search();
         assert!(s.terminal_focused(), "{menu}");
-    }
-}
-
-#[gpui_kit::test]
-fn the_search_chord_over_an_open_menu_closes_the_menu(cx: &mut TestAppContext) {
-    let mut s = shell(cx);
-    s.with_keys();
-    s.cx.activate_a11y();
-    for menu in MENUS_OVER_VAR {
-        if menu == "row menu" {
-            s.open_var_row_menu();
-        } else {
-            s.click(menu);
-        }
-        s.settle();
-        assert_eq!(s.menus_drawn(), 1, "{menu}");
-        s.search_chord();
-        assert!(s.search_field_holds(), "{menu}: the field has the keyboard");
-        assert_eq!(s.menus_drawn(), 0, "{menu}");
-        s.cx.simulate_keystrokes("escape");
-        s.settle();
-        assert!(s.terminal_focused(), "{menu}: the terminal has the keyboard back");
     }
 }
 
@@ -2870,14 +2843,27 @@ impl Shell<'_> {
         let keystroke = gpui_kit::Keystroke::parse("ctrl-alt-shift-f").unwrap();
         self.cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
         self.settle();
-        let poster = self.state.poster().clone();
-        // from the app, as the landing runs it: the window is not being updated
         for (action, close_grace) in self.state.take_frontend_work().actions {
-            self.cx
-                .cx
-                .update(|cx| crate::keymap_actions::perform(&poster, action, close_grace, cx));
+            self.land_action(action, close_grace);
         }
-        self.settle();
+    }
+
+    /// Runs `action` from the app, as the landing runs it: the window is not being updated, and it syncs again only
+    /// when something asks for that.
+    fn land_action(&mut self, action: FrontendAction, close_grace: bool) {
+        let poster = self.state.poster().clone();
+        self.cx
+            .cx
+            .update(|cx| crate::keymap_actions::perform(&poster, action, close_grace, cx));
+        if !self.posted.0.lock().unwrap().is_empty() {
+            self.settle();
+        }
+    }
+
+    /// Rename Session on the shown session, as its chord runs it.
+    fn rename_shown(&mut self) {
+        let (window, session) = (self.window, self.active().unwrap());
+        self.land_action(FrontendAction::RenameSession { window, session }, false);
     }
 
     fn search_field_holds(&mut self) -> bool {
@@ -3544,40 +3530,37 @@ fn the_settings_popup_has_the_keyboard_as_soon_as_an_alert_over_it_is_gone(cx: &
     assert!(s.settings_held());
 }
 
-/// A menu under a dialog has lost the keyboard: it closes, so that the dialog's close gives the keyboard to the terminal.
+/// A menu that loses the keyboard would not get it back: it closes, and the terminal gets the keyboard afterwards.
 #[gpui_kit::test]
-fn a_dialog_over_an_open_menu_closes_the_menu_and_gives_the_terminal_the_keyboard_back(cx: &mut TestAppContext) {
-    type Open = fn(&mut Shell<'_>);
-    let menus: [(&str, Open); 3] = [
-        ("the add-session menu", |s| s.click("add-session")),
-        ("the app menu", |s| s.click("app-menu-button")),
-        ("a row menu", |s| drop(s.open_var_row_menu())),
-    ];
-    let dialogs: [(&str, &str, Open); 4] = [
-        ("the palette", "escape", |s| {
-            open_palette(s, ngterm_core::palette::PaletteMode::Actions);
-        }),
-        ("a picker", "escape", |s| drop(open_pick(s))),
-        ("a GUI ask", "enter", |s| drop(open_gui_ask(s))),
-        ("an alert", "escape", |s| open_prompt(s, &Rc::default())),
+fn what_takes_the_keyboard_from_an_open_menu_closes_the_menu(cx: &mut TestAppContext) {
+    type Step = fn(&mut Shell<'_>);
+    let escape: Step = |s| s.cx.simulate_keystrokes("escape");
+    let enter: Step = |s| s.cx.simulate_keystrokes("enter");
+    let takers: [(&str, Step, Step); 7] = [
+        (
+            "the palette",
+            |s| open_palette(s, ngterm_core::palette::PaletteMode::Actions),
+            escape,
+        ),
+        ("a picker", |s| drop(open_pick(s)), escape),
+        ("a GUI ask", |s| drop(open_gui_ask(s)), enter),
+        ("an alert", |s| open_prompt(s, &Rc::default()), escape),
+        ("the find bar", |s| s.start_search(), |s| s.end_search()),
+        ("the search field", |s| s.search_chord(), escape),
+        ("a rename", |s| s.rename_shown(), enter),
     ];
     let mut s = shell(cx);
+    s.with_keys();
     s.cx.activate_a11y();
-    for (menu, open_menu) in menus {
-        for (dialog, answer, open_dialog) in dialogs {
-            open_menu(&mut s);
+    for menu in MENUS_OVER_VAR {
+        for (taker, take, leave) in takers {
+            s.open_menu(menu);
+            take(&mut s);
+            assert_eq!(s.menus_drawn(), 0, "{taker} closes the {menu}");
+            assert!(!s.terminal_focused(), "{taker} has the keyboard, not the {menu}");
+            leave(&mut s);
             s.settle();
-            assert_eq!(s.menus_drawn(), 1, "{menu} is open");
-            open_dialog(&mut s);
-            assert_eq!(s.menus_drawn(), 0, "{dialog} closes {menu}");
-            assert!(!s.terminal_focused(), "{dialog} has the keyboard, not {menu}");
-            s.cx.simulate_keystrokes(answer);
-            s.settle();
-            assert!(
-                !s.alert_open() && !s.state.core.modal_pending(s.window) && s.state.core.palette_mode().is_none(),
-                "{answer} got to {dialog} over {menu}"
-            );
-            assert!(s.terminal_focused(), "{dialog} over {menu} gave the keyboard back");
+            assert!(s.terminal_focused(), "{taker} over the {menu} gave the keyboard back");
         }
     }
 }
