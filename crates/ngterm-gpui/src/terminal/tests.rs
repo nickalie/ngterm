@@ -1041,6 +1041,45 @@ fn the_focused_cursor_blinks_and_an_unfocused_one_does_not(cx: &mut TestAppConte
     );
 }
 
+/// Ghostty's rule: a key shows the cursor through its echo, and the output that follows at once does not hold it.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn output_shows_the_cursor_and_starts_its_blink_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, view, _, cx) = realized(cx, "printf 'ready'; exec cat", dir.path());
+    cx.update(|window, cx| {
+        window.activate_window();
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    cx.run_until_parked();
+    let blink_on = |cx: &mut VisualTestContext, after: Duration| {
+        cx.executor().advance_clock(after);
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| view.blink_on())
+    };
+    let echo = |cx: &mut VisualTestContext, key: &str, line: &str| {
+        cx.simulate_keystrokes(key);
+        wait_painted(&view, cx, line);
+        view.read_with(cx, |view, _| view.blink_on())
+    };
+    assert!(!blink_on(cx, super::BLINK_INTERVAL), "the off phase");
+    assert!(echo(cx, "a", "readya"), "the echo shows the cursor");
+    assert!(
+        blink_on(cx, super::BLINK_INTERVAL.saturating_sub(Duration::from_millis(1))),
+        "a full phase from the echo on"
+    );
+    assert!(!blink_on(cx, Duration::from_millis(1)));
+    assert!(echo(cx, "b", "readyab"));
+    assert!(blink_on(cx, super::BLINK_RESTART_GAP));
+    assert!(echo(cx, "c", "readyabc"));
+    assert!(
+        !blink_on(cx, super::BLINK_INTERVAL.saturating_sub(super::BLINK_RESTART_GAP)),
+        "the output that came {:?} after the last restart is no restart",
+        super::BLINK_RESTART_GAP
+    );
+}
+
 /// A terminal off the screen, or in a window without the keyboard, asks for no frame: its cursor does not blink.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]

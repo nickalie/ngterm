@@ -1360,6 +1360,9 @@ impl ViewRole {
 
 /// Ghostty's cursor blink interval.
 pub const BLINK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(600);
+/// Output that comes at most this long after the output that last started the blink again does not (Ghostty's
+/// `Termio.processOutputLocked`).
+const BLINK_RESTART_GAP: Duration = Duration::from_millis(500);
 
 /// A view of a terminal (module docs).
 pub struct TerminalView {
@@ -1379,6 +1382,8 @@ pub struct TerminalView {
     /// The cursor's blink phase; on while not blinking.
     blink_on: bool,
     blink: Option<Task<()>>,
+    /// The output that the pane had taken at the last frame, and when output last started the blink again.
+    blink_output: (u64, Option<Instant>),
     /// The frame drawn last.
     painted: Option<Arc<Frame>>,
     /// The view is on screen. A hidden one (a deck page or pane not shown) still lays its grid out, so its pane
@@ -1418,6 +1423,7 @@ impl TerminalView {
             pointer: mouse::PointerState::default(),
             blink_on: true,
             blink: None,
+            blink_output: (0, None),
             painted: None,
             shown: true,
             view_only: false,
@@ -1558,9 +1564,13 @@ impl TerminalView {
         self.blink_on
     }
 
-    /// Runs the blink timer while the owner is focused and the cursor blinks; stops it (cursor shown) otherwise. Called
-    /// by prepaint once the frame it draws is current.
+    /// Runs the blink timer while the owner is focused and the cursor blinks; stops it (cursor shown) otherwise. The
+    /// program's output starts it again, as in Ghostty: a key does that through its echo. Called by prepaint once the
+    /// frame it draws is current.
     pub(crate) fn sync_blink(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if self.output_restarts_blink(cx.background_executor().now()) {
+            self.stop_blink();
+        }
         let blinking = focused
             && self.role == ViewRole::Owner
             && self
@@ -1591,6 +1601,18 @@ impl TerminalView {
 }
 
 impl TerminalView {
+    fn output_restarts_blink(&mut self, now: Instant) -> bool {
+        let taken = self.shared.pane().map_or(0, |pane| pane.stats().bytes);
+        let (seen, restarted) = &mut self.blink_output;
+        if std::mem::replace(seen, taken) == taken
+            || restarted.is_some_and(|at| now.duration_since(at) <= BLINK_RESTART_GAP)
+        {
+            return false;
+        }
+        *restarted = Some(now);
+        true
+    }
+
     fn stop_blink(&mut self) {
         self.blink = None;
         self.blink_on = true;
