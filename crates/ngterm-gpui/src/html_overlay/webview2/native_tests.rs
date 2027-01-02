@@ -541,6 +541,7 @@ const ANSWER: Duration = Duration::from_secs(180);
 /// Pumps COM callbacks and hidden-window messages until an observable answer arrives, with a finite deadline.
 #[track_caller]
 fn pump_until(mut ready: impl FnMut() -> bool) {
+    let _probe = Probe(std::panic::Location::caller().line(), Instant::now());
     let deadline = Instant::now() + ANSWER;
     while !ready() {
         assert!(Instant::now() < deadline, "WebView2 did not report its result");
@@ -790,6 +791,7 @@ fn browser_child() {
 /// a helper that outlives the browser fails the test instead of leaving the folder in `%TEMP%`.
 fn profiles_released(dir: tempfile::TempDir) {
     let folder = dir.keep();
+    let _probe = Probe(0, Instant::now());
     let deadline = Instant::now() + ANSWER;
     while let Err(error) = std::fs::remove_dir_all(&folder) {
         assert!(
@@ -2320,4 +2322,21 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
         result.lock().unwrap().take().unwrap().is_err(),
         "the clear reports why it could not start"
     );
+}
+
+/// Probe 2903: how long each wait with the long limit took.
+struct Probe(u32, Instant);
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        use std::io::Write as _;
+        if self.0 != 0 && self.1.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        if let Ok(path) = std::env::var("PROBE_LOG") {
+            let mut file = std::fs::OpenOptions::new().append(true).create(true).open(path).unwrap();
+            let bad = if std::thread::panicking() { "no end" } else { "end" };
+            writeln!(file, "{} {} {bad}", self.0, self.1.elapsed().as_millis()).unwrap();
+        }
+    }
 }
