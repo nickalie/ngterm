@@ -99,6 +99,19 @@ impl Csi {
     }
 }
 
+/// The length of the sequence at the start of `bytes`, if it is all there and is no command; else 0. Colours are most
+/// of the sequences, and byte by byte they cost much of the time that the terminal needs for them.
+fn passed(bytes: &[u8]) -> usize {
+    match bytes {
+        [ESC, b'[', rest @ ..] => match rest.iter().position(|byte| !matches!(byte, b' '..=b'?')) {
+            Some(last) if matches!(rest[last], b'@'..=b'~') && !b"hlsrqp".contains(&rest[last]) => last + 3,
+            _ => 0,
+        },
+        [ESC, b' '..=b'b' | b'd'..=b'~', ..] => 2,
+        _ => 0,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Command {
     Mode(bool),
@@ -113,6 +126,12 @@ enum State {
     Other,
     Escape,
     Csi(Csi),
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes that the trackers of this thread read.
+    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The [`ProgramBlink`] of the output of a program, kept across writes.
@@ -155,11 +174,23 @@ impl BlinkTracker {
     /// Reads up to the last byte of the next command that sets or resets mode 12 or brings the default cursor back, and
     /// gives its place; `None` when all of `bytes` is read.
     pub(crate) fn find(&mut self, bytes: &[u8]) -> Option<usize> {
+        let found = self.search(bytes);
+        #[cfg(test)]
+        SCANNED.set(SCANNED.get() + found.map_or(bytes.len(), |last| last + 1));
+        found
+    }
+
+    fn search(&mut self, bytes: &[u8]) -> Option<usize> {
         let mut at = 0;
         while at < bytes.len() {
             match self.state {
                 State::Other => {
                     at += memchr(ESC, &bytes[at..])?;
+                    let passed = passed(&bytes[at..]);
+                    if passed > 0 {
+                        at += passed;
+                        continue;
+                    }
                 }
                 State::Escape if bytes[at] == b'c' => return Some(at),
                 State::Csi(csi)
@@ -388,6 +419,73 @@ mod tests {
             .unwrap();
         assert_eq!((stop.consumed, stop.reached), (6, Boundaries::empty()));
         assert!(!terminal.mode(BLINK));
+    }
+
+    /// Sequences that are read whole leave what their single bytes leave, also when a write cuts one.
+    #[test]
+    fn whole_sequences_read_as_their_single_bytes() {
+        const OTHERS: [&[u8]; 9] = [
+            b"\x1b[1;31m",
+            b"\x1b[",
+            b"\x1b",
+            b"\x1b[?1",
+            b"2l",
+            b"\x1b_Gx\x1b\\",
+            b"\x1b[1\x1b[?12h",
+            b"\x1b[3\x18c",
+            b"c",
+        ];
+        let parts: Vec<&[u8]> = OUTPUTS.iter().chain(&OTHERS).copied().collect();
+        let mut random = 1_u32;
+        for _ in 0..2000 {
+            let mut output = Vec::new();
+            for _ in 0..12 {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                output.extend_from_slice(parts[usize::try_from(random >> 16).unwrap() % parts.len()]);
+            }
+            let (mut whole, mut single) = (BlinkTracker::default(), BlinkTracker::default());
+            let (mut commands, mut at) = (Vec::new(), 0);
+            while let Some(last) = whole.find(&output[at..]) {
+                whole.step(output[at + last]);
+                commands.push(at + last);
+                at += last + 1;
+            }
+            let mut expected = Vec::new();
+            for (place, byte) in output.iter().enumerate() {
+                if single.find(&[*byte]).is_some() {
+                    single.step(*byte);
+                    expected.push(place);
+                }
+            }
+            let case = output.escape_ascii();
+            assert_eq!((commands, whole.program()), (expected, single.program()), "{case}");
+            assert_eq!(format!("{whole:?}"), format!("{single:?}"), "{case}");
+        }
+    }
+
+    /// A batch of output with many short strings must not cost the square of its size.
+    #[test]
+    fn the_stops_of_a_batch_do_not_scan_its_rest_again() {
+        const STRING: &[u8] = b"\x1b_Gx\x1b\\";
+        for (configured, most) in [(None, 1), (Some(false), 16)] {
+            let output = STRING.repeat(4096);
+            let mut terminal = Terminal::new(20, 4).unwrap();
+            terminal.set_default_cursor(CursorStyle::Block, configured).unwrap();
+            SCANNED.set(0);
+            let (mut rest, mut stops) = (output.as_slice(), 0);
+            while !rest.is_empty() {
+                let stop = terminal.vt_write_more_until(rest, Boundaries::APC_END).unwrap();
+                stops += usize::from(stop.reached == Boundaries::APC_END);
+                rest = &rest[stop.consumed..];
+            }
+            assert_eq!(stops, 4096);
+            let scanned = SCANNED.get();
+            assert!(
+                scanned <= most * output.len(),
+                "{configured:?}: {scanned} of {}",
+                output.len()
+            );
+        }
     }
 
     #[test]

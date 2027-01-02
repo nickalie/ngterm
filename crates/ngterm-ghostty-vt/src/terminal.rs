@@ -50,6 +50,12 @@ pub struct Terminal {
     configured_blink: Option<bool>,
 }
 
+/// How far [`Terminal::vt_write_more_until`] first looks for a mode 12. A look that finds none makes the next one 8 times
+/// as long. So a stop leaves at most this and 8 times the consumed bytes to be read again.
+const FIRST_LOOK: usize = 64;
+/// The longest look, which stays in the cache of the CPU for the terminal.
+const LONGEST_LOOK: usize = 32 * 1024;
+
 /// The mode of a cursor that blinks.
 const BLINK: Mode = Mode::dec(12);
 
@@ -588,26 +594,29 @@ impl Terminal {
     /// As [`Terminal::vt_write_until`].
     pub fn vt_write_more_until(&mut self, bytes: &[u8], boundaries: Boundaries) -> Result<WriteStop, Error> {
         let mut consumed = 0;
+        let mut look = FIRST_LOOK;
         loop {
             let rest = &bytes[consumed..];
+            let holds = self.configured_blink.is_some();
+            let near = if holds { &rest[..rest.len().min(look)] } else { rest };
             let mut ahead = self.blink;
-            let command = if self.configured_blink.is_some() {
-                ahead.find(rest)
+            let command = if holds { ahead.find(near) } else { None };
+            let mut stop = self.write_until(&near[..command.unwrap_or(near.len())], boundaries)?;
+            if holds && stop.reached.is_empty() {
+                self.blink = ahead;
             } else {
-                ahead.read(rest);
-                None
-            };
-            let mut stop = self.write_until(&rest[..command.unwrap_or(rest.len())], boundaries)?;
+                self.blink.read(&near[..stop.consumed]);
+            }
             consumed += stop.consumed;
             if !stop.reached.is_empty() {
-                self.blink.read(&rest[..stop.consumed]);
                 return Ok(WriteStop { consumed, ..stop });
             }
-            self.blink = ahead;
             if let Some(last) = command {
-                let command = &rest[last..=last];
+                let command = &near[last..=last];
                 stop = self.holding_blink(command, |terminal| terminal.write_until(command, boundaries))?;
                 consumed += stop.consumed;
+            } else {
+                look = LONGEST_LOOK.min(look * 8);
             }
             if !stop.reached.is_empty() || consumed == bytes.len() {
                 return Ok(WriteStop { consumed, ..stop });
