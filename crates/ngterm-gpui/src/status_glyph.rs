@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use gpui_kit::{
     Animation, AnimationExt as _, App, Bounds, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px,
+    Pixels, Rgba, SharedString, StatefulInteractiveElement as _, Styled, Window, canvas, div, px,
 };
 use ngterm_core::model::{AgentIndicator, AgentStatus, StatusShape, is_valid_color_hex};
 use ngterm_core::persist::AppSettings;
@@ -171,6 +171,11 @@ pub fn blink<E: IntoElement + 'static>(
     element.with_animation(id, steps, move |element, delta| apply(element, delta >= 0.5))
 }
 
+/// `element` at the opacity that a glyph has in a phase of its blink.
+fn dimmed<E: Styled>(element: E, low: bool) -> E {
+    element.opacity(if low { BLINK_LOW } else { 1.0 })
+}
+
 /// Whether the desktop lets things animate, kept current ([`watch_motion`]): on Linux GTK's `gtk-enable-animations`,
 /// read from the settings portal's `org.gnome.desktop.interface` `enable-animations` and its `SettingChanged`; on
 /// Windows "Show animations in Windows" (`SPI_GETCLIENTAREAANIMATION`), read again on every `WM_SETTINGCHANGE`. On
@@ -319,10 +324,7 @@ pub fn glyph(look: &GlyphLook, animate: bool) -> impl IntoElement {
         .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx))
         .child(silhouette);
     if blinking {
-        blink(slot, "agent-status-blink", |slot, low| {
-            slot.opacity(if low { BLINK_LOW } else { 1.0 })
-        })
-        .into_any_element()
+        blink(slot, "agent-status-blink", dimmed).into_any_element()
     } else {
         slot.into_any_element()
     }

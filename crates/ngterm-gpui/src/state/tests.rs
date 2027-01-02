@@ -444,6 +444,25 @@ fn titles_that_come_close_together_settle_once_and_a_directory_does_not_wait() {
     assert!(land(&mut state, PaneReport::Pwd("/other".to_owned())), "a directory");
 }
 
+/// The windows must replace the terminal of a pane without a leader before the exit behind that report lands.
+#[test]
+fn the_role_of_a_lead_does_not_wait_with_the_titles() {
+    let (mut state, session, token, nonce, _dir) = live_state();
+    let (main_loop, _held) = record(&mut state);
+    let poster = state.poster.clone();
+    let reports = crate::pane::PaneReports::default();
+    let unowned = format!("ngterm-live-role;{nonce}:unowned:1");
+    for (title, syncs) in [("first", true), ("second", false), (unowned.as_str(), true)] {
+        let report = crate::pane::Report::Pane(PaneReport::Title(title.to_owned()));
+        crate::pane::post_report(&poster, session, &token, report, NotifyFocus::default(), &reports);
+        for (_, task) in main_loop.take().into_iter().filter(|(delay, _)| delay.is_none()) {
+            task(&mut state);
+        }
+        assert_eq!(!state.take_unchanged(), syncs, "{title}");
+    }
+    assert_eq!(state.core.take_pane_replacements().len(), 1);
+}
+
 #[test]
 fn the_last_title_settles_without_another_report() {
     let (mut state, _, _) = state_with_terminal();

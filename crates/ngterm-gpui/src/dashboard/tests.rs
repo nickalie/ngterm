@@ -421,6 +421,12 @@ fn a_blinking_chip_pulses_in_the_grid(cx: &mut gpui_kit::TestAppContext) {
         drawn[0].bounds.right().0 / scale < f32::from(idle.origin.x),
         "the wash belongs to the blinking cell"
     );
+    cx.executor().advance_clock(crate::status_glyph::BLINK_HALF);
+    cx.run_until_parked();
+    let left = washes(cx)
+        .iter()
+        .any(|wash| wash.background.as_solid().unwrap().a > 0.01);
+    assert!(!left, "the wash goes in the other phase");
     view.update(cx, |grid, cx| {
         grid.animate = false;
         cx.notify();

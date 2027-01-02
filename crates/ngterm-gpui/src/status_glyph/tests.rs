@@ -424,6 +424,35 @@ fn blinks_that_began_apart_draw_two_frames_a_second_together(cx: &mut TestAppCon
     assert_eq!(view.read_with(cx, |view, _| view.frames) - before, 6);
 }
 
+/// A square that blinks as a glyph does: the test window gives back the quads of a frame, but not the glyph's mask.
+struct Square;
+
+impl Render for Square {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+        blink(div().size(px(SLOT)).bg(gpui_kit::white()), "square", dimmed)
+    }
+}
+
+#[gpui_kit::test]
+fn a_blink_goes_to_a_fifth_of_the_opacity_and_back(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| Square);
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        cx.executor().advance_clock(BLINK_HALF);
+        cx.run_until_parked();
+        let quads = cx.update(|window, _| window.painted_quads());
+        let fills = quads.iter().filter_map(|quad| quad.background.as_solid());
+        let white: Vec<f32> = fills.filter(|fill| fill.l > 0.99).map(|fill| fill.a).collect();
+        assert_eq!(white.len(), 1, "one square");
+        seen.push(white[0]);
+    }
+    for pair in seen.windows(2) {
+        let (low, high) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
+        assert!((low - 0.2).abs() < 0.01 && (high - 1.0).abs() < 0.01, "{seen:?}");
+    }
+}
+
 #[test]
 fn the_slot_reads_as_text_valued_with_the_status_name() {
     use gpui_kit::{Element as _, Role, accesskit::Node};
