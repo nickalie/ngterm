@@ -367,7 +367,7 @@ fn kitty_read(shared: &Rc<Shared>, read: &ClipboardReadRequest, cx: &mut App) {
         reply(&requester, answer);
     });
     let (terminal, can_remember) = (shared.key(), read.can_remember);
-    after_waiting_input(cx, move |cx| {
+    open_in_own_task(cx, move |cx| {
         present_kitty(ClipboardAccess::Read, terminal, can_remember, preview, decided, cx);
     });
 }
@@ -407,7 +407,7 @@ fn kitty_write(shared: &Rc<Shared>, write: &ClipboardWrite, cx: &mut App) {
     }
     let preview = clipboard_preview::view(&write.contents, ClipboardAccess::Write, cx);
     let (terminal, can_remember) = (shared.key(), write.can_remember);
-    after_waiting_input(cx, move |cx| {
+    open_in_own_task(cx, move |cx| {
         let decided = Box::new(perform);
         present_kitty(ClipboardAccess::Write, terminal, can_remember, preview, decided, cx);
     });
@@ -456,9 +456,9 @@ fn present_kitty(
     }
 }
 
-/// Opens a prompt in a task of its own. A copy by the user handles the requests before it ahead of the input that waits,
-/// and a prompt that opened there would take that input.
-fn after_waiting_input(cx: &App, open: impl FnOnce(&mut App) + 'static) {
+/// Opens a prompt in a task of its own: a copy by the user handles the requests before it while the window is in use.
+/// On Linux, the input that waits goes before the task. On Windows, the prompt can open first and take that input.
+fn open_in_own_task(cx: &App, open: impl FnOnce(&mut App) + 'static) {
     cx.spawn(async move |cx| cx.update(open)).detach();
 }
 
@@ -471,7 +471,7 @@ fn request(access: ClipboardAccess, shared: &Shared, cx: &mut App, waiter: Waite
     let admission = cx.default_global::<ClipboardPrompts>().admit(key, waiter);
     match admission {
         Admission::Decided(waiter, allowed) => waiter(allowed, cx),
-        Admission::Prompt(id) => after_waiting_input(cx, move |cx| present(key, id, cx)),
+        Admission::Prompt(id) => open_in_own_task(cx, move |cx| present(key, id, cx)),
         Admission::Queued => {}
     }
 }
