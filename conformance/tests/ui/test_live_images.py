@@ -350,7 +350,7 @@ def test_images_that_still_come_survive_a_change_of_the_screen(launch, ui_for):
 
 
 @RELAUNCH
-@pytest.mark.parametrize("cursor", ["C=1"], ids=["stays"])
+@pytest.mark.parametrize("cursor", ["C=1", "C=0"], ids=["stays", "moves"])
 def test_an_attach_in_the_middle_of_an_image_keeps_the_rows_and_the_other_images(launch, ui_for, cursor):
     ctl, program, sid = _start(launch)
     program.write(f"{_image(PAST, 1)}first\r\n")
@@ -363,15 +363,14 @@ def test_an_attach_in_the_middle_of_an_image_keeps_the_rows_and_the_other_images
     ui = ui_for(ctl)
     _wait_images(ui, "first", PAST)
     program.write(f"{tail}\r\nlast")
-    _wait_images(ui, "last", PAST)
+    _wait_images(ui, "last", PAST, PRESENT)
     program.write(f"\r\n{_image(LATER, 3)}end")
-    before = _wait_images(ui, "end", PAST, LATER)
+    before = _wait_images(ui, "end", *KEYS)
     _assert_heard_nothing(program, ui)
 
-    # the session has the image, so the next attach shows it
+    # the next attach gets the whole image from the session
     ctl = _relaunch(launch, ctl, sid)
-    after = _wait_images(ui_for(ctl), "end", *KEYS)
-    assert after[:2] == before[:2]
+    _wait_look(ui_for(ctl), before)
 
 
 @pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "session.lead")
