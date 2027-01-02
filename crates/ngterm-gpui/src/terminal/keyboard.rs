@@ -22,7 +22,8 @@
 //!   gives `VK_PACKET` input (on-screen keyboards, automation) this way too. The candidate window is placed at
 //!   the cursor's cell. On macOS a dead key never goes to the input method: the terminal composes it with the next key
 //!   (`input::DeadKeys`), its accent the preedit meanwhile, and drops it when the view loses the keyboard. There a
-//!   composition is typed when another view of the window gets the focus, and stays when the window is left.
+//!   composition is typed when another view of the window gets the focus, and stays when the window is left. A
+//!   terminal that holds its keys drops it instead, as no key was pressed.
 //! - Focus reports (mode 1004): the view holds the keyboard and its window is active; sent on each change.
 
 use std::cell::RefCell;
@@ -645,11 +646,15 @@ impl TerminalView {
     /// Types what the input method composes here: the window has one input context, which the next view takes.
     #[cfg(target_os = "macos")]
     fn end_composition(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if let Some(text) = self.shared.preedit() {
-            self.commit(&text);
-            crate::macos::discard_marked_text(window, cx);
-            cx.notify();
+        let Some(text) = self.shared.preedit() else {
+            return;
+        };
+        self.shared.set_preedit(None);
+        if !text.is_empty() && !self.shared.holds_keys() {
+            self.type_text(&text);
         }
+        crate::macos::discard_marked_text(window, cx);
+        cx.notify();
     }
 
     /// Text an input method committed: typed, the composition ended.
@@ -659,8 +664,15 @@ impl TerminalView {
         self.send_text(text);
     }
 
+    /// Text from a key press: a hold on the keys takes it first.
     fn send_text(&self, text: &str) {
-        if text.is_empty() || self.shared.takes_input() || self.shared.is_readonly() {
+        if !text.is_empty() && !self.shared.takes_input() {
+            self.type_text(text);
+        }
+    }
+
+    fn type_text(&self, text: &str) {
+        if self.shared.is_readonly() {
             return;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {

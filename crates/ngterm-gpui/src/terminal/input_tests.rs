@@ -1294,6 +1294,34 @@ fn a_composition_is_typed_when_the_focus_leaves_and_stays_when_the_window_is_lef
     f.wait_painted("にほ");
 }
 
+/// The loss of the focus is no key press: it must not take the lead of a covered pane or close a held exit.
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn a_composition_in_a_terminal_that_holds_its_keys_is_dropped_when_the_focus_leaves(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, "stty -echo -icanon; printf 'ready\\r\\n'; exec cat", config(""));
+    f.cx.update(|window, _| window.activate_window());
+    f.focus();
+    let view = f.view.clone();
+    let shared = view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    f.cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
+        });
+    });
+    let pressed = Rc::new(std::cell::Cell::new(0));
+    let counted = Rc::clone(&pressed);
+    shared.hold_keys(Some(KeyHold::input_key(move || counted.set(counted.get() + 1))));
+    f.cx.update(Window::blur);
+    f.cx.run_until_parked();
+    assert_eq!(shared.preedit(), None);
+    assert_eq!(pressed.get(), 0);
+    shared.hold_keys(None);
+    f.focus();
+    f.type_keys("z");
+    f.wait_painted("z");
+    assert!(!f.painted().contains('に'), "{}", f.painted());
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn candidate_bounds_follow_preedit_changes_and_focus_reentry(cx: &mut TestAppContext) {
