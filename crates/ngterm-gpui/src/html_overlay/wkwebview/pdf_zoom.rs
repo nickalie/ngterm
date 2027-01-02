@@ -3,11 +3,12 @@
 //! that first view times the zoom of the app.
 //!
 //! - Nothing reports a change of the scale, so the page looks at it in turns ([`PdfZoom::look`]). The viewer chooses
-//!   its scale a moment after the end of the load, and again when a password opens the file.
+//!   its scale a moment after the end of the load, or after a password opens the file. It does this in the first
+//!   [`PATIENCE`] turns, and no scale after them is the viewer's.
 //! - After a resize the viewer keeps the size of the document, and `pageZoom` starts to mean another scale
 //!   ([`File::scale`]). The document then gets the scale of a load at the new size, when the web view is laid out at it.
 //! - A scale that neither the app nor the viewer chose is the user's (a pinch, the viewer's menu). It stays until the
-//!   next zoom of the app.
+//!   zoom of the app changes.
 
 /// A size in points.
 pub(super) type Size = (f64, f64);
@@ -15,7 +16,8 @@ pub(super) type Size = (f64, f64);
 /// The margins that the viewer adds around the document and between two pages.
 const MARGIN: Size = (16.0, 18.0);
 const GAP: f64 = 16.0;
-/// The turns a load gets to show the scale computed for it. After them, the scale it shows is the first view's.
+/// The turns in which the viewer chooses its scale: the one computed for the file. Without that one, the scale after
+/// them is the first view's.
 const PATIENCE: u8 = 10;
 
 /// What the viewer chooses its scale from, in the file a load shows.
@@ -27,8 +29,7 @@ pub(super) enum File {
         /// The width of the widest page over the height of all pages, with the margins.
         aspect: f64,
     },
-    /// Behind a password.
-    Locked,
+    /// The sizes of its pages are not known, as behind a password.
     Unreadable,
 }
 
@@ -67,6 +68,10 @@ pub(super) struct View {
     pub points_per_inch: f64,
 }
 
+/// How the web view is laid out: its size, and whether the viewer asks for the password of the file.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+pub(super) struct Page(pub Size, pub bool);
+
 /// What the page does next.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Step {
@@ -93,6 +98,7 @@ pub(super) struct PdfZoom {
     next: File,
     file: File,
     loaded: bool,
+    /// The looks since the viewer got the file.
     turns: u8,
     first: Option<FirstView>,
     /// The `pageZoom` last set here or chosen by the viewer, and the view it was for.
@@ -156,6 +162,7 @@ impl PdfZoom {
         if !self.loaded || self.asking.is_some() || size.0 <= 0.0 {
             return Step::Nothing;
         }
+        self.turns = self.turns.saturating_add(1);
         let known = same(page_zoom, self.set) || self.users.is_some_and(|users| same(page_zoom, users));
         if self.first.is_some() && known && (self.at.size == size || !rests) {
             return Step::Nothing;
@@ -165,15 +172,22 @@ impl PdfZoom {
         Step::Ask(self.questions)
     }
 
-    /// The answer to question `number`: the web view was laid out at `laid_out` (`None`: it did not say), and it has the
+    /// The answer to question `number`: the web view was laid out as `page` (`None`: it did not say), and it has the
     /// scale `page_zoom` in `view`.
-    pub(super) fn answered(&mut self, number: u64, laid_out: Option<Size>, page_zoom: f64, view: View) -> Step {
+    pub(super) fn answered(&mut self, number: u64, page: Option<Page>, page_zoom: f64, view: View) -> Step {
         if self.asking != Some(number) {
             return Step::Nothing;
         }
         self.asking = None;
         let near = |a: f64, b: f64| (a - b).abs() < 1.0;
-        if !laid_out.is_some_and(|size| near(size.0, view.size.0) && near(size.1, view.size.1)) {
+        let Some(Page(size, locked)) = page else {
+            return Step::Nothing;
+        };
+        if locked {
+            self.turns = 0;
+            return Step::Nothing;
+        }
+        if !near(size.0, view.size.0) || !near(size.1, view.size.1) {
             return Step::Nothing;
         }
         if self.is_first_view(page_zoom, view) {
@@ -201,24 +215,13 @@ impl PdfZoom {
         if resized { self.apply() } else { Step::Nothing }
     }
 
-    /// Whether the viewer chose `page_zoom` itself: the first scale of a load, or of a file that a password opened.
-    fn is_first_view(&mut self, page_zoom: f64, view: View) -> bool {
-        if self.first.is_some() && same(page_zoom, self.set) {
+    /// Whether the viewer chose `page_zoom` itself.
+    fn is_first_view(&self, page_zoom: f64, view: View) -> bool {
+        if self.first.is_some() && (self.turns > PATIENCE || same(page_zoom, self.set)) {
             return false;
         }
-        match self.file.scale(view) {
-            Some(scale) if same(page_zoom, scale / view.size.0) => true,
-            Some(_) => {
-                self.turns = self.turns.saturating_add(1);
-                self.first.is_none() && self.turns > PATIENCE
-            }
-            None if self.first.is_some() => {
-                let opened = self.file == File::Locked;
-                self.file = File::Unreadable;
-                opened
-            }
-            None => true,
-        }
+        let computed = self.file.scale(view).map(|scale| scale / view.size.0);
+        self.turns > PATIENCE || computed.is_some_and(|scale| same(page_zoom, scale))
     }
 
     fn apply(&mut self) -> Step {
