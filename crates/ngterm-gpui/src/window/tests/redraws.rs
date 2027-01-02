@@ -39,6 +39,8 @@ fn a_report_that_changes_nothing_on_the_screen_draws_no_frame(cx: &mut TestAppCo
         let frames = s.frames_for(|s| s.report(hidden, &PaneReport::Title(title.to_owned())));
         assert_eq!(frames, 0, "{title}");
     }
+    s.start_search();
+    assert_eq!(s.frames_for(|_| {}), 0, "with the search bar open");
 }
 
 #[gpui_kit::test]
