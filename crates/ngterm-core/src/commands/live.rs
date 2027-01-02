@@ -19,6 +19,7 @@
 //! - [`scratch`]: the server's scratch as a live session of its own, its seed and its end.
 
 mod claims;
+pub(crate) mod clock;
 mod endings;
 mod inventory;
 pub(crate) mod launch;
@@ -136,6 +137,7 @@ pub(crate) struct LiveRuntime {
     /// Restarts holding a pane until their final reply, independently of the old terminal's exit claim, with the time
     /// each reply is due once its new terminal is requested.
     pub(crate) restarting: main_loop_host::Restarting,
+    pub(crate) clock: clock::Clock,
     /// The kills of removed panes' daemons under way.
     endings: endings::Endings,
     /// Each pane's restart holds, which list it running in the origin catalog while its shell is replaced.
@@ -198,6 +200,7 @@ impl Core {
             Arc::clone(&self.live.restarting),
             Arc::clone(&self.live.listings),
             self.live.endings.clone(),
+            self.live.clock.clone(),
         )));
         self.live.endpoint = Some(install.endpoint);
         self.live.wrap = Some(install.wrap);

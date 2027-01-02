@@ -62,7 +62,7 @@ pub(crate) fn begin(core: &mut Core, job: Job) -> Dispatched {
     if core.wrap_configuration(job.identity, None).is_none() {
         return failure("live sessions are unavailable for this pane");
     }
-    let deadline = Instant::now() + SHELL_WAIT;
+    let deadline = core.live.clock.now() + SHELL_WAIT;
     find_old_shell(core, job, deadline)
 }
 
@@ -111,7 +111,7 @@ fn find_old_shell(core: &mut Core, job: Job, deadline: Instant) -> Dispatched {
             let ending = end_old_shell(core, job, old);
             hold_restart(core, ending, guard)
         }
-        None if Instant::now() < deadline => later(move |core| find_old_shell(core, job, deadline)),
+        None if core.live.clock.now() < deadline => later(move |core| find_old_shell(core, job, deadline)),
         None => failure("the pane's shell is not running"),
     }
 }
@@ -222,7 +222,7 @@ fn end_old_shell(core: &mut Core, job: Job, old: i32) -> Dispatched {
         old,
         program,
         replay,
-        deadline: Instant::now(),
+        deadline: core.live.clock.now(),
         kills: 0,
     };
     poll_kill(core, job, ending, result, previous)
@@ -259,7 +259,7 @@ fn poll_kill(
     }
     core.end_restart_follow(job.identity);
     core.live.leaders.borrow_mut().note_lifecycle_change();
-    ending.deadline = Instant::now() + HANGUP_GRACE;
+    ending.deadline = core.live.clock.now() + HANGUP_GRACE;
     await_program_end(core, job, ending)
 }
 
@@ -278,7 +278,7 @@ fn await_program_end(core: &mut Core, job: Job, mut ending: Ending) -> Dispatche
     if !running {
         return rebuild(core, job, &ending);
     }
-    let now = Instant::now();
+    let now = core.live.clock.now();
     let expired = now >= ending.deadline;
     if expired && ending.kills > 1 {
         close_ended_pane(core, &job);
@@ -361,7 +361,7 @@ fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {
     let launched = Launched {
         old,
         replayed: ending.replay.as_ref().map(|launch| launch.argv.clone()),
-        at: Instant::now(),
+        at: core.live.clock.now(),
         respawns: core
             .library()
             .held_session(job.session)
@@ -399,7 +399,7 @@ fn await_new_shell(core: &mut Core, job: Job, launched: Launched) -> Dispatched 
         if !pane_held(core, &job, &launched) {
             return unverified(launched.old);
         }
-        if Instant::now() < deadline {
+        if core.live.clock.now() < deadline {
             return later(move |core| await_new_shell(core, job, launched));
         }
         if let Some(respawns) = launched.respawns {
@@ -432,7 +432,7 @@ fn await_new_shell(core: &mut Core, job: Job, launched: Launched) -> Dispatched 
 fn await_held_shell(core: &mut Core, job: Job, launched: Launched, new: i32, deadline: Instant) -> Dispatched {
     match shell_state(core, &job.daemon, new) {
         ShellState::Ran => confirmed(job, launched.old, new, launched.replayed),
-        ShellState::Held if Instant::now() < deadline && pane_held(core, &job, &launched) => {
+        ShellState::Held if core.live.clock.now() < deadline && pane_held(core, &job, &launched) => {
             later(move |core| await_held_shell(core, job, launched, new, deadline))
         }
         ShellState::Held | ShellState::Gone => unverified(launched.old),
