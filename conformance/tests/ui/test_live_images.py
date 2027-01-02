@@ -26,6 +26,10 @@ from PIL import Image, ImageChops
 
 WINDOWS = sys.platform == "win32"
 PAST, PRESENT, LATER = KEYS
+# The border of an image, by which a test knows that the picture of the window has all of it.
+EDGE = (255, 170, 0)
+# At most the pixels of a border on the screen.
+EDGE_PIXELS = 8
 # an attach over ssh, with room for a loaded host
 SLOW = 30.0
 # the bytes of each part in which `kitten icat` sends an image
@@ -69,9 +73,15 @@ def _parts(keys, data):
     ]
 
 
+def _edged(pixels, side):
+    """`pixels` with a border of `EDGE` above and below."""
+    border = bytes(EDGE) * side * (side // 10)
+    return border + pixels[len(border) : -len(border)] + border
+
+
 def _image(color, number, side=20, pixels=None):
-    """An image of one color over 20 columns and 4 rows; the cursor goes to the row below it."""
-    data = pixels or bytes(color) * side**2
+    """An image of one color, with a border, over 20 columns and 4 rows; the cursor goes to the row below it."""
+    data = _edged(pixels or bytes(color) * side**2, side)
     return "".join(_parts(f"a=T,q=2,i={number},f=24,s={side},v={side},c=20,r={IMAGE_ROWS}", data)) + "\r\n"
 
 
@@ -161,21 +171,48 @@ def _relaunch(launch, ctl, sid):
     return ctl
 
 
+def _text(ui):
+    """The rows of the window's pane and its cursor."""
+    text = ui.terminal_text()
+    return [line.rstrip() for line in text.lines], text.caret
+
+
 def _look(ui):
-    """The rows of the window's pane, its cursor, and where each image is."""
-    text, picture = ui.terminal_text(), Picture.of_window(ui)
+    """The rows of the window's pane, its cursor, and where each image is. An image that the picture has only a part of
+    is an error: the copy of the screen on Windows can come while the window draws a frame."""
+    rows, caret = _text(ui)
+    picture = Picture.of_window(ui)
     images = {KEYS.index(color): box for color in KEYS if (box := picture.solid(color))}
-    return [line.rstrip() for line in text.lines], text.caret, images
+    for left, top, right, bottom in images.values():
+        for edge in ((left, top - EDGE_PIXELS, right, top), (left, bottom, right, bottom + EDGE_PIXELS)):
+            assert picture.bounds(EDGE, edge), f"an image is not whole: {images}"
+    return rows, caret, images
 
 
-def _wait_images(ui, last, *colors):
-    """The look of a pane whose last row of text is `last` and which shows the images of `colors` alone."""
+def _wait_images(ui, last, *colors, line_break=False):
+    """The look of a pane whose last row of text is `last`, with the cursor after it or after its `line_break`, and
+    which shows the images of `colors` alone. UI Automation reads the cursor before the text, so the two can be of
+    different frames."""
     expected = {KEYS.index(color) for color in colors}
 
     def shown():
-        look = _look(ui)
-        rows = [line for line in look[0] if line]
-        assert rows and rows[-1] == last and look[2].keys() == expected, f"the window shows {look}"
+        rows, caret, images = look = _look(ui)
+        end = max((index for index, row in enumerate(rows) if row), default=0)
+        after = (end + 1, 0) if line_break else (end, len(last))
+        assert rows[end] == last and caret == after and images.keys() == expected, f"the window shows {look}"
+        return look
+
+    return wait_until(shown, PAINT_TIMEOUT)
+
+
+def _wait_top(ui, first, color):
+    """The look of a pane that a person scrolled to its first row `first`: the cursor is below the rows that show, which
+    the accessible text gives as its end."""
+
+    def shown():
+        rows, caret, images = look = _look(ui)
+        end = len(rows) - 1, len(rows[-1])
+        assert rows[0] == first and caret == end and images.keys() == {KEYS.index(color)}, f"the window shows {look}"
         return look
 
     return wait_until(shown, PAINT_TIMEOUT)
@@ -237,12 +274,18 @@ def test_a_photo_at_a_prompt_shows_again_after_a_relaunch(launch, ui_for, tmp_pa
     box = wait_until(lambda: photographed(ui), PAINT_TIMEOUT)
     assert_ok(ctl.request("session.type", sid, text="echo half-typed"))
     ctl.wait_text(sid, r"echo half-typed\s*\Z")
-    before = wait_until(lambda: (look := _look(ui))[0][look[1][0]].endswith("echo half-typed") and look)
+
+    def typed():
+        rows, (row, column) = text = _text(ui)
+        assert rows[row].endswith("echo half-typed") and column == len(rows[row]), f"the window shows {text}"
+        return text
+
+    before = wait_until(typed)
 
     ctl = _relaunch(launch, ctl, sid)
     ui = ui_for(ctl)
     assert wait_until(lambda: photographed(ui), PAINT_TIMEOUT) == box
-    _wait_look(ui, before)
+    assert wait_until(typed) == before
     # an answer of the terminal would stand between the two halves
     assert_ok(ctl.request("session.type", sid, text="-command\n"))
     ctl.wait_text(sid, r"(?m)^half-typed-command\s*$")
@@ -256,8 +299,7 @@ def test_an_image_in_the_history_shows_when_a_person_scrolls_to_it_after_a_relau
     ui = ui_for(ctl)
     bottom = _wait_images(ui, "last", PRESENT)
     ui.scroll(ui.window(), -200)
-    top = wait_until(lambda: (look := _look(ui))[0][0] == "first" and look[2].keys() == {KEYS.index(PAST)} and look,
-                     PAINT_TIMEOUT)
+    top = _wait_top(ui, "first", PAST)
 
     ctl = _relaunch(launch, ctl, sid)
     ui = ui_for(ctl)
@@ -355,13 +397,13 @@ def test_an_attach_in_the_middle_of_an_image_keeps_the_rows_and_the_other_images
     ctl, program, sid = _start(launch)
     program.write(f"{_image(PAST, 1)}first\r\n")
     ui = ui_for(ctl)
-    _wait_images(ui, "first", PAST)
-    *head, tail = _parts(f"a=T,q=2,i=2,f=24,s=100,v=100,c=20,r=4,{cursor}", bytes(PRESENT) * 100**2)
+    _wait_images(ui, "first", PAST, line_break=True)
+    *head, tail = _parts(f"a=T,q=2,i=2,f=24,s=100,v=100,c=20,r=4,{cursor}", _edged(bytes(PRESENT) * 100**2, 100))
     program.write("".join(head))
 
     ctl = _relaunch(launch, ctl, sid)
     ui = ui_for(ctl)
-    _wait_images(ui, "first", PAST)
+    _wait_images(ui, "first", PAST, line_break=True)
     program.write(f"{tail}\r\nlast")
     _wait_images(ui, "last", PAST, PRESENT)
     program.write(f"\r\n{_image(LATER, 3)}end")
